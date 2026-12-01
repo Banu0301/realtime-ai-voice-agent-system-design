@@ -49,15 +49,11 @@ python3 -m http.server 8000
 
 Open http://localhost:8000
 
-## Publish on GitHub Pages
 
-Settings → Pages → Deploy from a branch → `main` → `/docs` → Save.
-
-GitHub Pages hosts only the static site. The FastAPI backend must be deployed separately, with secrets kept in deployment settings and never in this repo.
 
 ## Roadmap
 
-1. Design (this repo)
+1. Design 
 2. One real inbound call end to end, with per-stage timings
 3. Streaming, interruption, silence handling
 4. RAG and multi-language support
@@ -73,6 +69,4 @@ GitHub Pages hosts only the static site. The FastAPI backend must be deployed se
 
 Provider message formats are not invented here. Verify them against current Exotel, Sarvam and Gemini documentation before implementing.
 
-## License
 
-Add a license (for example MIT) before making the repo public.
