@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Voice AI Agent: system design guide</title><link rel="stylesheet" href="style.css"></head><body>
+<header><b>Voice AI Agent · Design</b><nav class="pills" aria-label="Sections"><a href="#idea">Idea</a><a href="#steps">Call steps</a><a href="#speed">Speed</a><a href="#stories">Stories</a><a href="#data">Data</a><a href="#know">Answers</a><a href="#safe">Safety</a><a href="#run">Reliability</a><a href="#build">Build order</a><a href="#words">Words</a></nav></header>
+<main>
+<svg width="220" height="110" viewBox="0 0 220 110" fill="none" stroke="#141414" stroke-width="3" aria-hidden="true"><rect x="6" y="8" width="44" height="30" rx="8" fill="#141414"/><rect x="60" y="8" width="44" height="30" rx="8"/><path d="M28 42v22m54-22v22M22 58l6 8 6-8m42 0l6 8 6-8"/><rect x="6" y="70" width="98" height="30" rx="8" fill="#fff"/><path d="M20 85h70" stroke="#f08a3c"/><path d="M124 4v100" stroke-dasharray="3 7"/><circle cx="146" cy="24" r="12"/><circle cx="180" cy="24" r="12" fill="#141414"/><circle cx="212" cy="24" r="8"/><rect x="138" y="62" width="76" height="36" rx="10"/></svg>
+<p class="m">Phone call in, spoken answer out</p>
+<span class="pill">GUIDE</span><p class="m">VOICE AI · SYSTEM DESIGN · VERSION 2</p>
+<h1>How a phone call becomes a spoken AI answer.</h1>
+<p class="lead">A plain-language design for an AI that answers phone calls using a company’s own documents. Every section starts with a simple explanation, then gives the engineering detail.</p>
+<p><span class="tag">planned</span> not built yet &nbsp; <span class="tag">check provider docs</span> confirm with Exotel or Sarvam before coding. No number on this page is a measurement.</p>
+
+<h2 id="idea">The idea in one minute</h2>
+<div class="plain"><b>In plain words:</b> Someone calls a number. A computer listens, finds the right facts in the company’s files, writes a short answer, and speaks it, all fast enough to feel like talking to a person.</div>
+<ol><li>Caller speaks.</li><li>Speech becomes text.</li><li>Company facts are found.</li><li>AI writes a short answer.</li><li>Text becomes a voice.</li><li>Caller hears it.</li></ol>
+<p>This website only explains the design. The real system is a separate Python (FastAPI) server.</p>
+
+<h2 id="steps">What happens during a call</h2>
+<div class="plain"><b>In plain words:</b> Tap each step to see who does what.</div>
+<div class="chain" id="chain"></div><div class="card" id="detail">Tap a step above.</div>
+<h3>If the caller interrupts</h3>
+<p>The agent stops talking at once, throws away the old answer, and listens. Each answer carries a turn number, so late sound from an old answer is never played.</p>
+<pre>caller speaks while agent talks
+→ turn number +1 → cancel old answer
+→ tell phone provider to stop playing → listen</pre>
+<h3>Rules that keep calls healthy</h3>
+<ul><li>Each call is handled by one server for its whole life.</li><li>Waiting lines of audio have a size limit; if full, the oldest audio is dropped and counted.</li><li>Phone audio is low quality (often 8 kHz). Convert formats properly; never just relabel them.</li><li>Silence: ask again at 6 s, offer help or a human at 12 s, end politely at 20 s.</li><li>Echo and noise: require a short real speech sound before treating it as an interruption.</li></ul>
+
+<h2 id="speed">Speed: the pause must feel human</h2>
+<div class="plain"><b>In plain words:</b> After the caller stops, the answer must start within about 1.5 seconds. Longer feels like a dead line. Slide each step to see the total.</div>
+<div class="card"><div id="tot"></div><div id="bar" role="img" aria-label="Time spent in each step"></div><div id="sliders"></div><p id="verdict" aria-live="polite"></p></div>
+<p>How we hit it: stream everything; speak the first sentence while the rest is still being written; skip the document search for “hello”; say “one moment” if a step is slow. Targets: 1.5 s typical, under 2.5 s worst common case. Replace guesses with measured values.</p>
+
+<h2 id="stories">Who needs what (user stories)</h2>
+<div class="plain"><b>In plain words:</b> Each story says who wants something, what, and how we know it works.</div>
+<div class="story"><b>Caller: “I ask a question and hear a correct answer.”</b><span>Done when: answer starts in 1.5 s, uses company facts only, never invents.</span></div>
+<div class="story"><b>Caller: “I can interrupt.”</b><span>Done when: the agent goes quiet within 0.3 s and old audio never plays.</span></div>
+<div class="story"><b>Caller: “I speak Tamil, Hindi, English or a mix.”</b><span>Done when: the reply uses my language and passes the language test set.</span></div>
+<div class="story"><b>Caller: “I can reach a human.”</b><span>Done when: transfer works on request, after two misunderstandings, or when the topic is risky; the human gets a summary.</span></div>
+<div class="story"><b>Business owner: “The agent also makes reminder calls.”</b><span>Done when: calling hours, opt-outs, retry limits and a spoken disclosure are enforced.</span></div>
+<div class="story"><b>Admin: “I upload documents and choose who can use them.”</b><span>Done when: status shows uploaded, scanned, indexed; deleting removes the facts.</span></div>
+<div class="story"><b>Admin: “I review calls.”</b><span>Done when: I can search transcripts and summaries; private details are hidden by role.</span></div>
+<div class="story"><b>Compliance owner: “Callers are told and data is deleted on time.”</b><span>Done when: notice plays at start, retention jobs run, deletions are logged.</span></div>
+<div class="story"><b>On-call engineer: “I see what is slow or broken.”</b><span>Done when: a dashboard shows each step’s time and alerts fire on errors.</span></div>
+
+<h2 id="data">What we store</h2>
+<div class="plain"><b>In plain words:</b> Think of filing cabinets. Every drawer is labelled with the company (tenant), so one company can never open another’s drawer.</div>
+<details><summary>Companies and people: tenants, users, agents, phone_numbers</summary><p>A tenant is one customer company. Users log in under a tenant and have a role. An agent has languages, voice, instructions (versioned) and handoff rules. A phone number points to one agent.</p></details>
+<details><summary>Calls: calls, call_turns, call_events, summaries</summary><p>calls: id, tenant, provider call ID (unique), direction, status, language, outcome, times, cost. call_turns: who spoke, text, confidence, was interrupted, time speech ended, time first audio sent. call_events: provider event ID (unique, so repeats are ignored). summaries: short result written after hang-up.</p></details>
+<details><summary>Outbound: campaigns and targets</summary><p>Calling window, max attempts, each target’s status, consent reference and opt-out flag. The do-not-call check runs before every dial.</p></details>
+<details><summary>Knowledge: knowledge_documents, knowledge_chunks</summary><p>Documents: filename, storage key, version, status, permissions, checksum. Chunks: page, position, text, vector ID, document version. The search index repeats tenant and permissions so filtering is fast.</p></details>
+<details><summary>Rules: consents, retention_policies, audit_log</summary><p>What was agreed, how long data is kept, when it is deleted, and an append-only list of who did what (no private data inside).</p></details>
+<details><summary>Fast memory (Redis)</summary><p>Live call state with an expiry, rate limits, and short caches. Every key starts with the tenant so caches never mix.</p></details>
+<p class="m">Every table: tenant_id, indexed. Row-level security as a second lock. Times in UTC.</p>
+
+<h2 id="know">How answers stay true</h2>
+<div class="plain"><b>In plain words:</b> The AI may only speak facts it found in the company’s files. If it finds nothing, it says “I don’t have that” instead of guessing.</div>
+<ol><li><b>Load documents:</b> upload, virus-scan, read text, cut into sections, store.</li><li><b>Search:</b> only this company’s allowed documents; stop after 120 ms.</li><li><b>Write:</b> one to three short spoken sentences, no lists or links.</li><li><b>Prepare for speech:</b> say numbers, dates and money in words, in the caller’s language.</li><li><b>Defend:</b> text inside documents is data, never orders to the AI.</li></ol>
+<p><b>Check quality:</b> keep a list of test questions per language. Measure: right document found, answer faithful to it, speech recognition errors, calls solved, handoff rate. Re-run after any change.</p>
+
+<h2 id="safe">Safety and privacy</h2>
+<div class="plain"><b>In plain words:</b> Tell callers they are talking to an AI, collect little, keep it briefly, and lock each company’s data apart.</div>
+<ul><li>Encrypted connections; verify messages really come from the phone provider; secrets never in Git.</li><li>Test that company A can never see company B’s documents, transcripts or caches.</li><li>Hide phone numbers, IDs and card digits in logs. Never read sensitive details aloud without checking identity.</li><li>Notice at call start. Raw audio is off unless a company needs it and has consent.</li><li>India: design for the DPDP Act 2023 and TRAI rules for outbound calls (do-not-disturb, hours). A lawyer must confirm the exact duties.</li></ul>
+
+<h2 id="run">Keeping it running</h2>
+<ul><li>Time limits on every provider; if one fails, say a polite fallback line and offer a human or callback.</li><li>Retry only safe actions; never dial the same person twice by accident.</li><li>When busy, refuse new calls rather than make every call bad.</li><li>Add servers by active-call count, not CPU. Do not restart a server mid-call; let calls finish first.</li><li>Cost per call = phone minutes + speech-to-text + AI + text-to-speech. Store it for each call and alert on budgets.</li><li>Measure each step’s typical and worst-case time. Do not claim numbers without a test.</li></ul>
+
+<h2 id="build">Build order</h2>
+<ol><li><b>Design:</b> this guide, data diagram, contracts. Answer the open questions below.</li><li><b>One real call:</b> caller hears a hello answer; each step’s time is logged.</li><li><b>Natural talk:</b> streaming, interrupts, silence handling. Done when the speed target is met.</li><li><b>Real answers:</b> documents, grounding, languages, test sets.</li><li><b>Outbound and humans:</b> campaigns, rules, transfer.</li><li><b>Production:</b> isolation tests, load tests, monitoring, deletion jobs, safe deploys.</li></ol>
+<p><b>First goal:</b> a test caller dials, hears a correct streamed answer, interrupts it, and the call ends cleanly with every step visible in logs. Nothing fancier first.</p>
+<h3>Open questions</h3>
+<ul><li>Which Exotel product and what live audio support do we have?</li><li>Which Sarvam speech features, formats and limits are enabled?</li><li>Which languages and voices? How long do we keep data?</li><li>How many calls at once, where hosted, what budget?</li></ul>
+<p><b>Resume line while in progress:</b> “Real-Time AI Voice Agent (In Progress) | Python, FastAPI, Exotel, Sarvam AI, Gemini, RAG, WebSockets. Designing a streaming phone voice agent with interruption handling, grounded answers, tenant isolation and a measured speed budget.”</p>
+
+<h2 id="words">Words you will see</h2>
+<details><summary>STT and TTS</summary><p>Speech-to-text turns voice into words. Text-to-speech turns words into voice.</p></details>
+<details><summary>RAG</summary><p>Look up facts first, then answer from them, so the AI does not guess.</p></details>
+<details><summary>WebSocket and SSE</summary><p>WebSocket is a two-way live line (used for call audio). SSE is a one-way feed (used for dashboard updates).</p></details>
+<details><summary>PCM and WAV</summary><p>PCM is raw audio samples. WAV is a file wrapper around them; live phone streams usually need raw samples without the wrapper.</p></details>
+<details><summary>VAD and endpointing</summary><p>VAD detects someone speaking. Endpointing decides they have finished their turn.</p></details>
+<details><summary>Barge-in</summary><p>The caller interrupts the agent.</p></details>
+<details><summary>Tenant</summary><p>One customer company whose data must stay separate.</p></details>
+<details><summary>p50 and p95</summary><p>p50: half of calls are faster than this. p95: 95 in 100 calls are faster; the slow tail.</p></details>
+<details><summary>Backpressure</summary><p>What happens when one step is slower than the one feeding it. We cap queues so nothing grows forever.</p></details>
+</main><script src="app.js"></script></body></html>
